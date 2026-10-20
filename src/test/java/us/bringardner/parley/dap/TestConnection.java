@@ -245,4 +245,44 @@ public class TestConnection {
 		assertTrue(e.getCause() instanceof IOException, String.valueOf(e.getCause()));
 		assertFalse(c.getEndpoint().getPendingCount() > 0);
 	}
+
+	/** With an executor of several threads, messages are still handled one at a time, in order. */
+	@Test
+	public void anExecutorKeepsTheOrder() throws Exception {
+		List<String> seen = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+		java.util.concurrent.atomic.AtomicInteger inside = new java.util.concurrent.atomic.AtomicInteger();
+		java.util.concurrent.atomic.AtomicBoolean overlapped = new java.util.concurrent.atomic.AtomicBoolean();
+		DapEndpoint ep = new DapEndpoint(json -> {}, new DapEndpoint.Handler() {
+			@Override
+			public java.util.concurrent.CompletableFuture<Object> request(String command, Object arguments) {
+				return null;
+			}
+
+			@Override
+			public void event(String event, Object body) {
+				if( inside.incrementAndGet() > 1 ) {
+					overlapped.set(true);
+				}
+				seen.add(event);
+				inside.decrementAndGet();
+			}
+		});
+		java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+		try {
+			ep.setExecutor(pool);
+			List<String> sent = new java.util.ArrayList<>();
+			for (int i = 0; i < 2000; i++) {
+				sent.add("e" + i);
+				ep.receive("{\"seq\":" + (i + 1) + ",\"type\":\"event\",\"event\":\"e" + i + "\"}");
+			}
+			long end = System.currentTimeMillis() + 10_000;
+			while( seen.size() < sent.size() && System.currentTimeMillis() < end ) {
+				Thread.sleep(10);
+			}
+			assertEquals(sent, seen, "in arrival order");
+			assertFalse(overlapped.get(), "one at a time");
+		} finally {
+			pool.shutdownNow();
+		}
+	}
 }
