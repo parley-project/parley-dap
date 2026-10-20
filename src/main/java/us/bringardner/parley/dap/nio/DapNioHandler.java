@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -73,6 +75,8 @@ public class DapNioHandler implements INioHandler {
 	private volatile IDebugClient client;
 	private volatile Consumer<Throwable> errorListener = e -> {};
 	private final CompletableFuture<Void> closed = new CompletableFuture<>();
+	/** Counted down by onConnect: a client connect completes before the handler has had it. */
+	private final CountDownLatch connected = new CountDownLatch(1);
 
 	private DapNioHandler(Function<IDebugClient,IDebugAdapter> adapterFactory, IDebugClient clientHandler) {
 		this.adapterFactory = adapterFactory;
@@ -105,6 +109,16 @@ public class DapNioHandler implements INioHandler {
 
 	private void send(String json) throws IOException {
 		INioConnection c = connection;
+		if( c == null ) {
+			// a request made right after connectAndWait returns can beat onConnect (it may run on the handler executor)
+			try {
+				connected.await(5, TimeUnit.SECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new java.io.InterruptedIOException("Interrupted while the DAP connection was being set up");
+			}
+			c = connection;
+		}
 		if( c == null || !c.isOpen()) {
 			throw new IOException("The DAP connection is closed");
 		}
@@ -118,6 +132,7 @@ public class DapNioHandler implements INioHandler {
 	@Override
 	public void onConnect(INioConnection connection) throws Exception {
 		this.connection = connection;
+		connected.countDown();
 		if( adapterFactory != null ) {
 			adapter = adapterFactory.apply(client);
 			endpoint.setHandler(new AdapterDispatcher(adapter));

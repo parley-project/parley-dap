@@ -78,7 +78,8 @@ public class TestGenerated {
 		}
 		assertEquals(new TreeSet<>(want.keySet()), have, "run DapGenerator: the set of classes differs");
 		for(Map.Entry<String,String> e : want.entrySet()) {
-			assertEquals(e.getValue(), Files.readString(dir.resolve(e.getKey()), StandardCharsets.UTF_8),
+			// a Windows checkout may have CRLF line ends (core.autocrlf), and the generator's own source may too
+			assertEquals(e.getValue().replace("\r\n", "\n"), Files.readString(dir.resolve(e.getKey()), StandardCharsets.UTF_8).replace("\r\n", "\n"),
 					e.getKey()+" differs from what DapGenerator makes: regenerate (don't edit generated classes)");
 		}
 	}
