@@ -311,14 +311,56 @@ public class DapEndpoint {
 					h.event(JsonValues.string(m.get("event"), "event"), m.get("body"));
 				}
 			} else {
-				errorListener.accept(new JsonException("Unknown DAP message type "+type));
+				reject(m, "Unknown DAP message type "+type);
 			}
 		} catch (JsonException | RuntimeException e) {
 			errorListener.accept(e);
 		}
 	}
 
+	/**
+	 * A message that can't be handled: the error listener is told, and if the message has a seq
+	 * to answer, the sender gets an error response to it (a server answers what it does not
+	 * understand with an error). A message with no seq can't be answered, and a response or an
+	 * event is never answered, so two endpoints can't keep each other talking.
+	 */
+	private void reject(Map<String,Object> m, String why) {
+		errorListener.accept(new JsonException(why));
+		Integer requestSeq = seqOf(m);
+		if( requestSeq == null ) {
+			return;
+		}
+		Object command = m.get("command");
+		Map<String,Object> r = message("response");
+		r.put("request_seq", requestSeq);
+		r.put("success", false);
+		r.put("command", command instanceof String ? command : "");
+		r.put("message", why);
+		try {
+			send(r);
+		} catch (IOException | RuntimeException e) {
+			errorListener.accept(e);
+		}
+	}
+
+	/** The message's seq, or null if it has none that is an integer. */
+	private static Integer seqOf(Map<String,Object> m) {
+		Object s = m.get("seq");
+		if( s instanceof Long ) {
+			long v = (Long) s;
+			if( v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE ) {
+				return (int) v;
+			}
+		}
+		return null;
+	}
+
 	private void handleRequest(Map<String,Object> m) throws JsonException {
+		Object rawCommand = m.get("command");
+		if( seqOf(m) != null && !(rawCommand instanceof String) ) {
+			reject(m, "A request needs a command");
+			return;
+		}
 		Integer reqSeq = JsonValues.integer(m.get("seq"), "seq");
 		String command = JsonValues.string(m.get("command"), "command");
 		if( reqSeq == null || command == null ) {
